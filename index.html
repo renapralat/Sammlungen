@@ -474,6 +474,8 @@ function App({
   const [subcatMgr, setSubcatMgr] = useState(false);
   const [newSubCode, setNewSubCode] = useState("");
   const [newSubDesc, setNewSubDesc] = useState("");
+  const [newSubCode2, setNewSubCode2] = useState("");
+  const [newSubDesc2, setNewSubDesc2] = useState("");
   const csvRef = useRef(null);
   const flash = (m, ms = 2200) => {
     setMsg(m);
@@ -510,7 +512,8 @@ function App({
             color: c.color,
             fields: c.fields,
             key_count: c.key_count || 1,
-            subcats: c.subcats || []
+            subcats: c.subcats || [],
+            subcats2: c.subcats2 || []
           };
           dataMap[c.id] = [];
         });
@@ -818,7 +821,8 @@ function App({
       color: newColor,
       fields: finalFields,
       key_count: newKeyCount,
-      subcats: []
+      subcats: [],
+      subcats2: []
     }]).select();
     if (!created?.length) return;
     const id = created[0].id;
@@ -830,7 +834,8 @@ function App({
         color: newColor,
         fields: finalFields,
         key_count: newKeyCount,
-        subcats: []
+        subcats: [],
+        subcats2: []
       }
     }));
     setData(prev => ({
@@ -944,25 +949,30 @@ function App({
     setEditingCat(null);
     flash("✓ Kategorie gespeichert");
   };
-  const saveSubcats = async (catId, newSubcats) => {
-    await sb.from("categories").update({ subcats: newSubcats }).eq("id", catId);
-    setCats(prev => ({ ...prev, [catId]: { ...prev[catId], subcats: newSubcats } }));
+  const subcatKey = slot => slot === 2 ? "subcats2" : "subcats";
+  const saveSubcats = async (catId, slot, newList) => {
+    const key = subcatKey(slot);
+    await sb.from("categories").update({ [key]: newList }).eq("id", catId);
+    setCats(prev => ({ ...prev, [catId]: { ...prev[catId], [key]: newList } }));
   };
-  const addSubcat = () => {
-    const code = newSubCode.trim().toUpperCase().slice(0, 2);
-    const desc = newSubDesc.trim().slice(0, 20);
+  const addSubcat = slot => {
+    const codeVal = slot === 2 ? newSubCode2 : newSubCode;
+    const descVal = slot === 2 ? newSubDesc2 : newSubDesc;
+    const code = codeVal.trim().toUpperCase().slice(0, 2);
+    const desc = descVal.trim().slice(0, 20);
     if (!code) { flash("⚠ Code fehlt (max. 2 Zeichen)"); return; }
     if (!desc) { flash("⚠ Beschreibung fehlt (max. 20 Zeichen)"); return; }
-    const currentSubcats = cats[active]?.subcats || [];
-    if (currentSubcats.some(s => s.code === code)) { flash(`⚠ Code "${code}" gibt es bereits`); return; }
-    saveSubcats(active, [...currentSubcats, { code, desc }]);
-    setNewSubCode(""); setNewSubDesc("");
+    const current = cats[active]?.[subcatKey(slot)] || [];
+    if (current.some(s => s.code === code)) { flash(`⚠ Code "${code}" gibt es bereits`); return; }
+    saveSubcats(active, slot, [...current, { code, desc }]);
+    if (slot === 2) { setNewSubCode2(""); setNewSubDesc2(""); } else { setNewSubCode(""); setNewSubDesc(""); }
   };
-  const deleteSubcat = code => {
-    const count = (data[active] || []).filter(r => r[fields[0]] === code).length;
+  const deleteSubcat = (slot, code) => {
+    const fieldName = fields[slot === 2 ? 1 : 0];
+    const count = (data[active] || []).filter(r => r[fieldName] === code).length;
     if (count > 0) { flash(`⚠ "${code}" wird noch bei ${count} Eintrag/Einträgen verwendet – zuerst alle ändern`); return; }
-    if (!window.confirm(`Unterkategorie "${code}" löschen?`)) return;
-    saveSubcats(active, (cats[active]?.subcats || []).filter(s => s.code !== code));
+    if (!window.confirm(`Wert "${code}" löschen?`)) return;
+    saveSubcats(active, slot, (cats[active]?.[subcatKey(slot)] || []).filter(s => s.code !== code));
   };
   const goBack = () => {
     setActive(null);
@@ -970,6 +980,63 @@ function App({
     setSortCol(null);
     setExpandedImgs(new Set());
     setSubcatMgr(false);
+  };
+  // Renders the legend + (optional) manager UI for one key column's dropdown value list (slot 1 or 2)
+  const renderSubcatBlock = slot => {
+    const list = (cat && cat[subcatKey(slot)]) || [];
+    const label = fields[slot === 2 ? 1 : 0];
+    const codeVal = slot === 2 ? newSubCode2 : newSubCode;
+    const descVal = slot === 2 ? newSubDesc2 : newSubDesc;
+    const setCodeVal = slot === 2 ? setNewSubCode2 : setNewSubCode;
+    const setDescVal = slot === 2 ? setNewSubDesc2 : setNewSubDesc;
+    return React.createElement(React.Fragment, { key: slot },
+      React.createElement("div", {
+        style: { display: "flex", alignItems: "center", gap: "0.6rem", flexWrap: "wrap", background: "rgba(0,0,0,0.25)", borderRadius: "8px", padding: "0.4rem 0.75rem", marginBottom: "0.35rem" }
+      },
+        React.createElement("span", { style: { fontSize: "0.7rem", color: "rgba(255,255,255,0.4)", fontWeight: "700", textTransform: "uppercase" } }, label),
+        list.length === 0
+          ? React.createElement("span", { style: { fontSize: "0.8rem", color: "rgba(255,255,255,0.4)" } }, "Noch keine Werte definiert")
+          : list.map(s => React.createElement("span", {
+              key: s.code,
+              style: { fontSize: "0.8rem", color: "rgba(255,255,255,0.75)" }
+            }, React.createElement("strong", { style: { color: "#a78bfa" } }, s.code), " ", s.desc))
+      ),
+      subcatMgr && React.createElement("div", {
+        style: { background: "rgba(0,0,0,0.35)", borderRadius: "10px", padding: "0.75rem", marginBottom: "0.75rem" }
+      },
+        list.map(s => React.createElement("div", {
+          key: s.code,
+          style: { display: "flex", alignItems: "center", gap: "0.5rem", marginBottom: "0.35rem" }
+        },
+          React.createElement("span", { style: { fontWeight: "700", fontSize: "0.9rem", minWidth: 28, color: "#a78bfa" } }, s.code),
+          React.createElement("span", { style: { flex: 1, fontSize: "0.85rem", color: "rgba(255,255,255,0.75)" } }, s.desc),
+          React.createElement("button", {
+            onClick: () => deleteSubcat(slot, s.code),
+            title: `"${s.code}" l\xF6schen`,
+            style: { background: "transparent", border: "none", color: "rgba(239,68,68,0.7)", cursor: "pointer", fontSize: "1rem", padding: "0.1rem 0.3rem" }
+          }, "✕")
+        )),
+        React.createElement("div", { style: { display: "flex", gap: "0.4rem", marginTop: "0.5rem", flexWrap: "wrap" } },
+          React.createElement("input", {
+            value: codeVal,
+            onChange: e => setCodeVal(e.target.value.slice(0, 2)),
+            placeholder: "Code",
+            maxLength: 2,
+            style: inp({ width: 56, textAlign: "center", fontWeight: "700", fontSize: "0.9rem" })
+          }),
+          React.createElement("input", {
+            value: descVal,
+            onChange: e => setDescVal(e.target.value.slice(0, 20)),
+            placeholder: "Beschreibung (max. 20 Zeichen)",
+            style: inp({ flex: 1 })
+          }),
+          React.createElement("button", {
+            onClick: () => addSubcat(slot),
+            style: btn("linear-gradient(135deg,#a855f7,#6366f1)", { padding: "0.4rem 0.8rem" })
+          }, "＋ Hinzuf\xFCgen")
+        )
+      )
+    );
   };
   if (loading) return /*#__PURE__*/React.createElement("div", {
     style: {
@@ -1180,7 +1247,7 @@ function App({
         onChange: toggleEditKeyCount,
         style: { cursor: "pointer" }
       }),
-      "Mit Unterkategorien (1. Spalte = Kategorie-Dropdown, 1.+2. Spalte geschützt)"
+      "Mit 2 Dropdown-Spalten (1. + 2. Spalte je eigene Werteliste, beide geschützt)"
     )
   ), /*#__PURE__*/React.createElement("div", {
     style: {
@@ -1282,7 +1349,7 @@ function App({
       onChange: e => setNewKeyCount(e.target.checked ? 2 : 1),
       style: { cursor: "pointer" }
     }),
-    "Mit Unterkategorien (erste Spalten: 'Kat' + 'Bezeichnung', beide gesch\xFCtzt)"
+    "Mit 2 Dropdown-Spalten (erste Spalten: 'Kat' + 'Bezeichnung', je eigene Werteliste, beide gesch\xFCtzt)"
   ), /*#__PURE__*/React.createElement("div", {
     style: {
       display: "flex",
@@ -1424,53 +1491,16 @@ function App({
     }
   }, visible.length, " / ", rows.length)),
   cat.key_count === 2 && React.createElement("div", {
-    style: { display: "flex", alignItems: "center", gap: "0.6rem", flexWrap: "wrap", background: "rgba(0,0,0,0.25)", borderRadius: "8px", padding: "0.4rem 0.75rem", marginBottom: "0.5rem" }
+    style: { marginBottom: "0.5rem" }
   },
-    (cat.subcats || []).length === 0
-      ? React.createElement("span", { style: { fontSize: "0.8rem", color: "rgba(255,255,255,0.4)" } }, "Noch keine Unterkategorien definiert")
-      : (cat.subcats || []).map(s => React.createElement("span", {
-          key: s.code,
-          style: { fontSize: "0.8rem", color: "rgba(255,255,255,0.75)" }
-        }, React.createElement("strong", { style: { color: "#a78bfa" } }, s.code), " ", s.desc)),
-    React.createElement("button", {
-      onClick: () => setSubcatMgr(m => !m),
-      style: { marginLeft: "auto", background: "transparent", border: "1px solid rgba(255,255,255,0.2)", borderRadius: "6px", color: "rgba(255,255,255,0.6)", cursor: "pointer", fontSize: "0.75rem", padding: "0.2rem 0.5rem" }
-    }, subcatMgr ? "✕ Schlie\xDFen" : "⚙ Verwalten")
-  ),
-  cat.key_count === 2 && subcatMgr && React.createElement("div", {
-    style: { background: "rgba(0,0,0,0.35)", borderRadius: "10px", padding: "0.75rem", marginBottom: "0.75rem" }
-  },
-    (cat.subcats || []).map(s => React.createElement("div", {
-      key: s.code,
-      style: { display: "flex", alignItems: "center", gap: "0.5rem", marginBottom: "0.35rem" }
-    },
-      React.createElement("span", { style: { fontWeight: "700", fontSize: "0.9rem", minWidth: 28, color: "#a78bfa" } }, s.code),
-      React.createElement("span", { style: { flex: 1, fontSize: "0.85rem", color: "rgba(255,255,255,0.75)" } }, s.desc),
+    React.createElement("div", { style: { display: "flex", justifyContent: "flex-end", marginBottom: "0.3rem" } },
       React.createElement("button", {
-        onClick: () => deleteSubcat(s.code),
-        title: `"${s.code}" l\xF6schen`,
-        style: { background: "transparent", border: "none", color: "rgba(239,68,68,0.7)", cursor: "pointer", fontSize: "1rem", padding: "0.1rem 0.3rem" }
-      }, "✕")
-    )),
-    React.createElement("div", { style: { display: "flex", gap: "0.4rem", marginTop: "0.5rem", flexWrap: "wrap" } },
-      React.createElement("input", {
-        value: newSubCode,
-        onChange: e => setNewSubCode(e.target.value.slice(0, 2)),
-        placeholder: "Code",
-        maxLength: 2,
-        style: inp({ width: 56, textAlign: "center", fontWeight: "700", fontSize: "0.9rem" })
-      }),
-      React.createElement("input", {
-        value: newSubDesc,
-        onChange: e => setNewSubDesc(e.target.value.slice(0, 20)),
-        placeholder: "Beschreibung (max. 20 Zeichen)",
-        style: inp({ flex: 1 })
-      }),
-      React.createElement("button", {
-        onClick: addSubcat,
-        style: btn("linear-gradient(135deg,#a855f7,#6366f1)", { padding: "0.4rem 0.8rem" })
-      }, "＋ Hinzuf\xFCgen")
-    )
+        onClick: () => setSubcatMgr(m => !m),
+        style: { background: "transparent", border: "1px solid rgba(255,255,255,0.2)", borderRadius: "6px", color: "rgba(255,255,255,0.6)", cursor: "pointer", fontSize: "0.75rem", padding: "0.2rem 0.5rem" }
+      }, subcatMgr ? "✕ Schlie\xDFen" : "⚙ Dropdown-Werte verwalten")
+    ),
+    renderSubcatBlock(1),
+    renderSubcatBlock(2)
   ),
   /*#__PURE__*/React.createElement("div", {
     style: {
@@ -1523,14 +1553,14 @@ function App({
     style: {
       padding: "0.2rem 0.35rem"
     }
-  }, cat.key_count === 2 && fIdx === 0
+  }, cat.key_count === 2 && fIdx < 2
     ? React.createElement("select", {
         value: item[f] || "",
         onChange: e => { cellChange(item.id, f, e.target.value); saveCell(item.id, f, e.target.value); },
         style: { ...inp({ width: "100%", minWidth: 60 }), cursor: "pointer" }
       },
       React.createElement("option", { value: "" }, "—"),
-      (cat.subcats || []).map(s => React.createElement("option", { key: s.code, value: s.code }, s.code + " – " + s.desc))
+      ((fIdx === 0 ? cat.subcats : cat.subcats2) || []).map(s => React.createElement("option", { key: s.code, value: s.code }, s.code + " – " + s.desc))
     )
     : /*#__PURE__*/React.createElement("textarea", {
         value: item[f] || "",
