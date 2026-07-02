@@ -640,12 +640,24 @@ function App({
       }));
     }
     if (sortCol) {
-      // When sorting by the Hauptkategorie column, chain the Unterkategorie
-      // (and next field) in as tiebreakers so rows group by main category
-      // and stay ordered by subcategory within each group.
-      const chainCols = cat && cat.key_count === 2 && sortCol === fields[0]
-        ? [sortCol, fields[1], fields[2]].filter(Boolean)
-        : [sortCol];
+      // Key columns (Hauptkategorie, Unterkategorie) always take precedence,
+      // no matter which column was clicked: chain = [Hauptkategorie,
+      // Unterkategorie, <clicked column>, ...remaining columns], deduped.
+      // So clicking either key column groups by Hauptkategorie then
+      // Unterkategorie; clicking any other column keeps that grouping but
+      // makes the clicked column the next tiebreaker, with the rest of the
+      // fields still ordering anything left tied.
+      let chainCols;
+      if (cat && cat.key_count === 2) {
+        const seen = new Set();
+        chainCols = [fields[0], fields[1], sortCol, ...fields].filter(f => {
+          if (!f || seen.has(f)) return false;
+          seen.add(f);
+          return true;
+        });
+      } else {
+        chainCols = [sortCol];
+      }
       r = [...r].sort((a, b) => {
         for (const col of chainCols) {
           const av = String(a[col] || "");
