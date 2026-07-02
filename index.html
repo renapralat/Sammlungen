@@ -93,30 +93,53 @@ const PALETTE = ["#a855f7", "#3b82f6", "#f59e0b", "#10b981", "#ef4444", "#ec4899
 
 
 // ── CSV helpers ───────────────────────────────────────────────────────────
-const parseCSV = text => {
-  const lines = text.replace(/^﻿/, "").split(/\r?\n/).filter(Boolean);
-  const headers = lines[0].split(",").map(h => h.replace(/^"|"$/g, "").trim());
-  return lines.slice(1).map(line => {
-    const cells = [];
-    let inQ = false,
-      cell = "";
-    for (let i = 0; i < line.length; i++) {
-      const c = line[i];
-      if (c === '"' && !inQ) {
-        inQ = true;
-      } else if (c === '"' && inQ && line[i + 1] === '"') {
+// Parses the whole text as a single stream (not pre-split by line) so that
+// quoted cells containing literal line breaks (multi-line Bemerkungen) are
+// kept as one cell instead of being torn into extra rows.
+const parseCSVRows = text => {
+  const t = text.replace(/^﻿/, "");
+  const rows = [];
+  let row = [],
+    cell = "",
+    inQ = false;
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (inQ) {
+      if (c === '"' && t[i + 1] === '"') {
         cell += '"';
         i++;
-      } else if (c === '"' && inQ) {
+      } else if (c === '"') {
         inQ = false;
-      } else if (c === "," && !inQ) {
-        cells.push(cell);
-        cell = "";
       } else {
         cell += c;
       }
+    } else if (c === '"') {
+      inQ = true;
+    } else if (c === ",") {
+      row.push(cell);
+      cell = "";
+    } else if (c === "\r") {
+      // ignore, \n (or end of text) closes the row
+    } else if (c === "\n") {
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = "";
+    } else {
+      cell += c;
     }
-    cells.push(cell);
+  }
+  if (cell !== "" || row.length) {
+    row.push(cell);
+    rows.push(row);
+  }
+  return rows.filter(r => !(r.length === 1 && r[0] === ""));
+};
+const parseCSV = text => {
+  const rows = parseCSVRows(text);
+  if (!rows.length) return [];
+  const headers = rows[0].map(h => h.trim());
+  return rows.slice(1).map(cells => {
     const row = {};
     headers.forEach((h, i) => {
       row[h] = cells[i] || "";
@@ -444,11 +467,16 @@ function App({
   const [editName, setEditName] = useState("");
   const [editIcon, setEditIcon] = useState("");
   const [editFields, setEditFields] = useState([]);
+  const [editKeyCount, setEditKeyCount] = useState(1);
   const [newFieldName, setNewFieldName] = useState("");
+  const [newFieldPos, setNewFieldPos] = useState(-1);
   const [newKeyCount, setNewKeyCount] = useState(1);
   const [subcatMgr, setSubcatMgr] = useState(false);
   const [newSubCode, setNewSubCode] = useState("");
   const [newSubDesc, setNewSubDesc] = useState("");
+  const [newSubCode2, setNewSubCode2] = useState("");
+  const [newSubDesc2, setNewSubDesc2] = useState("");
+  const [selected, setSelected] = useState(new Set());
   const csvRef = useRef(null);
   const flash = (m, ms = 2200) => {
     setMsg(m);
@@ -458,6 +486,9 @@ function App({
   const cat = active ? cats[active] : null;
   const fields = cat ? cat.fields : [];
   const rows = active ? data[active] || [] : [];
+  useEffect(() => {
+    setSelected(new Set());
+  }, [active]);
 
   // ── Load ────────────────────────────────────────────────────────────────
   useEffect(() => {
@@ -485,7 +516,8 @@ function App({
             color: c.color,
             fields: c.fields,
             key_count: c.key_count || 1,
-            subcats: c.subcats || []
+            subcats: c.subcats || [],
+            subcats2: c.subcats2 || []
           };
           dataMap[c.id] = [];
         });
@@ -608,10 +640,20 @@ function App({
       }));
     }
     if (sortCol) {
+      // When sorting by the Hauptkategorie column, chain the Unterkategorie
+      // (and next field) in as tiebreakers so rows group by main category
+      // and stay ordered by subcategory within each group.
+      const chainCols = cat && cat.key_count === 2 && sortCol === fields[0]
+        ? [sortCol, fields[1], fields[2]].filter(Boolean)
+        : [sortCol];
       r = [...r].sort((a, b) => {
-        const av = String(a[sortCol] || "").toLowerCase();
-        const bv = String(b[sortCol] || "").toLowerCase();
-        return sortDir === "asc" ? av.localeCompare(bv, "de") : bv.localeCompare(av, "de");
+        for (const col of chainCols) {
+          const av = String(a[col] || "");
+          const bv = String(b[col] || "");
+          const cmp = av.localeCompare(bv, "de", { numeric: true, sensitivity: "base" });
+          if (cmp !== 0) return sortDir === "asc" ? cmp : -cmp;
+        }
+        return 0;
       });
     }
     return r;
@@ -678,6 +720,31 @@ function App({
       [active]: (prev[active] || []).filter(r => r.id !== id)
     }));
     await sb.from("items").delete().eq("id", id);
+  };
+  const toggleSelect = id => setSelected(prev => {
+    const next = new Set(prev);
+    if (next.has(id)) next.delete(id);else next.add(id);
+    return next;
+  });
+  const toggleSelectAll = () => setSelected(prev =>
+    visible.length > 0 && visible.every(r => prev.has(r.id))
+      ? new Set()
+      : new Set(visible.map(r => r.id))
+  );
+  const delSelectedRows = async () => {
+    const ids = [...selected];
+    if (!ids.length) return;
+    if (!window.confirm(`${ids.length} Eintr\xE4ge wirklich l\xF6schen?`)) return;
+    const rowsToDelete = (data[active] || []).filter(r => selected.has(r.id));
+    const imgPaths = rowsToDelete.flatMap(r => [r.__img1, r.__img2, r.__img3, r.__img4].filter(Boolean));
+    if (imgPaths.length) await sb.storage.from(BUCKET).remove(imgPaths);
+    setData(prev => ({
+      ...prev,
+      [active]: (prev[active] || []).filter(r => !selected.has(r.id))
+    }));
+    await sb.from("items").delete().in("id", ids);
+    setSelected(new Set());
+    flash(`✓ ${ids.length} Eintr\xE4ge gel\xF6scht`);
   };
   const copyRow = async id => {
     const row = (data[active] || []).find(r => r.id === id);
@@ -792,7 +859,8 @@ function App({
       color: newColor,
       fields: finalFields,
       key_count: newKeyCount,
-      subcats: []
+      subcats: [],
+      subcats2: []
     }]).select();
     if (!created?.length) return;
     const id = created[0].id;
@@ -804,7 +872,8 @@ function App({
         color: newColor,
         fields: finalFields,
         key_count: newKeyCount,
-        subcats: []
+        subcats: [],
+        subcats2: []
       }
     }));
     setData(prev => ({
@@ -843,12 +912,13 @@ function App({
     setEditName(cats[id].name);
     setEditIcon(cats[id].icon);
     setEditFields([...cats[id].fields]);
+    setEditKeyCount(cats[id].key_count || 1);
     setNewFieldName("");
+    setNewFieldPos(-1);
   };
   const removeField = (catId, fieldName, idx) => {
-    const keyCount = cats[catId]?.key_count || 1;
-    if (idx < keyCount) {
-      flash(keyCount > 1
+    if (idx < editKeyCount) {
+      flash(editKeyCount > 1
         ? "⚠ Die ersten beiden Spalten sind Schlüsselspalten und können nicht gelöscht werden"
         : "⚠ Die erste Spalte ist der Schlüssel und kann nicht gelöscht werden");
       return;
@@ -864,18 +934,45 @@ function App({
     const name = newFieldName.trim();
     if (!name) { flash("⚠ Bitte einen Spaltennamen eingeben"); return; }
     if (editFields.includes(name)) { flash(`⚠ Spalte "${name}" gibt es bereits`); return; }
-    setEditFields(prev => [...prev, name]);
+    setEditFields(prev => {
+      const insertAt = newFieldPos === -1 ? prev.length : Math.min(Math.max(newFieldPos, editKeyCount), prev.length);
+      const next = [...prev];
+      next.splice(insertAt, 0, name);
+      return next;
+    });
     setNewFieldName("");
+    setNewFieldPos(-1);
+  };
+  const moveField = (idx, dir) => {
+    if (idx < editKeyCount) return;
+    setEditFields(prev => {
+      const j = idx + dir;
+      if (j < editKeyCount || j >= prev.length) return prev;
+      const next = [...prev];
+      [next[idx], next[j]] = [next[j], next[idx]];
+      return next;
+    });
+  };
+  const toggleEditKeyCount = () => {
+    setEditKeyCount(prev => {
+      const next = prev === 2 ? 1 : 2;
+      if (next === 2 && editFields.length < 2) {
+        setEditFields(f => [...f, "Bezeichnung"]);
+      }
+      return next;
+    });
   };
   const saveCategory = async id => {
     const name = editName.trim();
     if (!name) return;
     const icon = editIcon.trim() || cats[id].icon;
     if (!editFields.length) { flash("⚠ Mindestens eine Spalte erforderlich"); return; }
+    if (editKeyCount === 2 && editFields.length < 2) { flash("⚠ Für Unterkategorien werden mindestens 2 Spalten benötigt"); return; }
     await sb.from("categories").update({
       name,
       icon,
-      fields: editFields
+      fields: editFields,
+      key_count: editKeyCount
     }).eq("id", id);
     setCats(prev => ({
       ...prev,
@@ -883,31 +980,37 @@ function App({
         ...prev[id],
         name,
         icon,
-        fields: editFields
+        fields: editFields,
+        key_count: editKeyCount
       }
     }));
     setEditingCat(null);
     flash("✓ Kategorie gespeichert");
   };
-  const saveSubcats = async (catId, newSubcats) => {
-    await sb.from("categories").update({ subcats: newSubcats }).eq("id", catId);
-    setCats(prev => ({ ...prev, [catId]: { ...prev[catId], subcats: newSubcats } }));
+  const subcatKey = slot => slot === 2 ? "subcats2" : "subcats";
+  const saveSubcats = async (catId, slot, newList) => {
+    const key = subcatKey(slot);
+    await sb.from("categories").update({ [key]: newList }).eq("id", catId);
+    setCats(prev => ({ ...prev, [catId]: { ...prev[catId], [key]: newList } }));
   };
-  const addSubcat = () => {
-    const code = newSubCode.trim().toUpperCase().slice(0, 2);
-    const desc = newSubDesc.trim().slice(0, 20);
+  const addSubcat = slot => {
+    const codeVal = slot === 2 ? newSubCode2 : newSubCode;
+    const descVal = slot === 2 ? newSubDesc2 : newSubDesc;
+    const code = codeVal.trim().toUpperCase().slice(0, 2);
+    const desc = descVal.trim().slice(0, 20);
     if (!code) { flash("⚠ Code fehlt (max. 2 Zeichen)"); return; }
     if (!desc) { flash("⚠ Beschreibung fehlt (max. 20 Zeichen)"); return; }
-    const currentSubcats = cats[active]?.subcats || [];
-    if (currentSubcats.some(s => s.code === code)) { flash(`⚠ Code "${code}" gibt es bereits`); return; }
-    saveSubcats(active, [...currentSubcats, { code, desc }]);
-    setNewSubCode(""); setNewSubDesc("");
+    const current = cats[active]?.[subcatKey(slot)] || [];
+    if (current.some(s => s.code === code)) { flash(`⚠ Code "${code}" gibt es bereits`); return; }
+    saveSubcats(active, slot, [...current, { code, desc }]);
+    if (slot === 2) { setNewSubCode2(""); setNewSubDesc2(""); } else { setNewSubCode(""); setNewSubDesc(""); }
   };
-  const deleteSubcat = code => {
-    const count = (data[active] || []).filter(r => r[fields[0]] === code).length;
+  const deleteSubcat = (slot, code) => {
+    const fieldName = fields[slot === 2 ? 1 : 0];
+    const count = (data[active] || []).filter(r => r[fieldName] === code).length;
     if (count > 0) { flash(`⚠ "${code}" wird noch bei ${count} Eintrag/Einträgen verwendet – zuerst alle ändern`); return; }
-    if (!window.confirm(`Unterkategorie "${code}" löschen?`)) return;
-    saveSubcats(active, (cats[active]?.subcats || []).filter(s => s.code !== code));
+    if (!window.confirm(`Wert "${code}" löschen?`)) return;
+    saveSubcats(active, slot, (cats[active]?.[subcatKey(slot)] || []).filter(s => s.code !== code));
   };
   const goBack = () => {
     setActive(null);
@@ -915,6 +1018,63 @@ function App({
     setSortCol(null);
     setExpandedImgs(new Set());
     setSubcatMgr(false);
+  };
+  // Renders the legend + (optional) manager UI for one key column's dropdown value list (slot 1 or 2)
+  const renderSubcatBlock = slot => {
+    const list = (cat && cat[subcatKey(slot)]) || [];
+    const label = fields[slot === 2 ? 1 : 0];
+    const codeVal = slot === 2 ? newSubCode2 : newSubCode;
+    const descVal = slot === 2 ? newSubDesc2 : newSubDesc;
+    const setCodeVal = slot === 2 ? setNewSubCode2 : setNewSubCode;
+    const setDescVal = slot === 2 ? setNewSubDesc2 : setNewSubDesc;
+    return React.createElement(React.Fragment, { key: slot },
+      React.createElement("div", {
+        style: { display: "flex", alignItems: "center", gap: "0.6rem", flexWrap: "wrap", background: "rgba(0,0,0,0.25)", borderRadius: "8px", padding: "0.4rem 0.75rem", marginBottom: "0.35rem" }
+      },
+        React.createElement("span", { style: { fontSize: "0.7rem", color: "rgba(255,255,255,0.4)", fontWeight: "700", textTransform: "uppercase" } }, label),
+        list.length === 0
+          ? React.createElement("span", { style: { fontSize: "0.8rem", color: "rgba(255,255,255,0.4)" } }, "Noch keine Werte definiert")
+          : list.map(s => React.createElement("span", {
+              key: s.code,
+              style: { fontSize: "0.8rem", color: "rgba(255,255,255,0.75)" }
+            }, React.createElement("strong", { style: { color: "#a78bfa" } }, s.code), " ", s.desc))
+      ),
+      subcatMgr && React.createElement("div", {
+        style: { background: "rgba(0,0,0,0.35)", borderRadius: "10px", padding: "0.75rem", marginBottom: "0.75rem" }
+      },
+        list.map(s => React.createElement("div", {
+          key: s.code,
+          style: { display: "flex", alignItems: "center", gap: "0.5rem", marginBottom: "0.35rem" }
+        },
+          React.createElement("span", { style: { fontWeight: "700", fontSize: "0.9rem", minWidth: 28, color: "#a78bfa" } }, s.code),
+          React.createElement("span", { style: { flex: 1, fontSize: "0.85rem", color: "rgba(255,255,255,0.75)" } }, s.desc),
+          React.createElement("button", {
+            onClick: () => deleteSubcat(slot, s.code),
+            title: `"${s.code}" l\xF6schen`,
+            style: { background: "transparent", border: "none", color: "rgba(239,68,68,0.7)", cursor: "pointer", fontSize: "1rem", padding: "0.1rem 0.3rem" }
+          }, "✕")
+        )),
+        React.createElement("div", { style: { display: "flex", gap: "0.4rem", marginTop: "0.5rem", flexWrap: "wrap" } },
+          React.createElement("input", {
+            value: codeVal,
+            onChange: e => setCodeVal(e.target.value.slice(0, 2)),
+            placeholder: "Code",
+            maxLength: 2,
+            style: inp({ width: 56, textAlign: "center", fontWeight: "700", fontSize: "0.9rem" })
+          }),
+          React.createElement("input", {
+            value: descVal,
+            onChange: e => setDescVal(e.target.value.slice(0, 20)),
+            placeholder: "Beschreibung (max. 20 Zeichen)",
+            style: inp({ flex: 1 })
+          }),
+          React.createElement("button", {
+            onClick: () => addSubcat(slot),
+            style: btn("linear-gradient(135deg,#a855f7,#6366f1)", { padding: "0.4rem 0.8rem" })
+          }, "＋ Hinzuf\xFCgen")
+        )
+      )
+    );
   };
   if (loading) return /*#__PURE__*/React.createElement("div", {
     style: {
@@ -1046,9 +1206,34 @@ function App({
       key: idx,
       style: { display: "flex", alignItems: "center", gap: "0.4rem", marginBottom: "0.3rem" }
     },
-      idx < (cats[id]?.key_count || 1) ? /*#__PURE__*/React.createElement("span", {
-        style: { fontSize: "0.75rem", color: "#a78bfa", flexShrink: 0 }
-      }, "🔑") : null,
+      idx < editKeyCount ? /*#__PURE__*/React.createElement("span", {
+        style: { fontSize: "0.75rem", color: "#a78bfa", flexShrink: 0, width: 30, textAlign: "center" }
+      }, "🔑") : /*#__PURE__*/React.createElement("div", {
+        style: { display: "flex", flexDirection: "column", flexShrink: 0, width: 16 }
+      },
+        /*#__PURE__*/React.createElement("button", {
+          onClick: () => moveField(idx, -1),
+          disabled: idx <= editKeyCount,
+          title: "Spalte nach vorne verschieben",
+          style: {
+            background: "transparent", border: "none",
+            color: idx <= editKeyCount ? "rgba(255,255,255,0.15)" : "rgba(255,255,255,0.6)",
+            cursor: idx <= editKeyCount ? "default" : "pointer",
+            fontSize: "0.6rem", lineHeight: 1, padding: "1px 0"
+          }
+        }, "▲"),
+        /*#__PURE__*/React.createElement("button", {
+          onClick: () => moveField(idx, 1),
+          disabled: idx >= editFields.length - 1,
+          title: "Spalte nach hinten verschieben",
+          style: {
+            background: "transparent", border: "none",
+            color: idx >= editFields.length - 1 ? "rgba(255,255,255,0.15)" : "rgba(255,255,255,0.6)",
+            cursor: idx >= editFields.length - 1 ? "default" : "pointer",
+            fontSize: "0.6rem", lineHeight: 1, padding: "1px 0"
+          }
+        }, "▼")
+      ),
       /*#__PURE__*/React.createElement("input", {
         value: f,
         onChange: e => setEditFields(prev => prev.map((field, i) => i === idx ? e.target.value : field)),
@@ -1056,29 +1241,51 @@ function App({
       }),
       /*#__PURE__*/React.createElement("button", {
         onClick: () => removeField(id, f, idx),
-        title: idx < (cats[id]?.key_count || 1) ? "Schlüsselspalte – nicht löschbar" : `Spalte "${f}" löschen`,
+        title: idx < editKeyCount ? "Schlüsselspalte – nicht löschbar" : `Spalte "${f}" löschen`,
         style: {
           background: "transparent", border: "none",
-          color: idx < (cats[id]?.key_count || 1) ? "rgba(255,255,255,0.2)" : "rgba(239,68,68,0.75)",
-          cursor: idx < (cats[id]?.key_count || 1) ? "not-allowed" : "pointer",
+          color: idx < editKeyCount ? "rgba(255,255,255,0.2)" : "rgba(239,68,68,0.75)",
+          cursor: idx < editKeyCount ? "not-allowed" : "pointer",
           fontSize: "1rem", lineHeight: 1, padding: "0.2rem 0.4rem"
         }
       }, "✕")
     )),
     /*#__PURE__*/React.createElement("div", {
-      style: { display: "flex", gap: "0.4rem", marginTop: "0.4rem" }
+      style: { display: "flex", gap: "0.4rem", marginTop: "0.4rem", flexWrap: "wrap" }
     },
+      /*#__PURE__*/React.createElement("select", {
+        value: newFieldPos,
+        onChange: e => setNewFieldPos(Number(e.target.value)),
+        style: inp({ fontSize: "0.8rem", padding: "0.3rem 0.4rem" })
+      },
+        /*#__PURE__*/React.createElement("option", { value: editKeyCount }, "Am Anfang einfügen"),
+        editFields.slice(editKeyCount).map((f, i) => /*#__PURE__*/React.createElement("option", {
+          key: i, value: editKeyCount + i + 1
+        }, `Nach "${f}" einfügen`)),
+        /*#__PURE__*/React.createElement("option", { value: -1 }, "Am Ende einfügen")
+      ),
       /*#__PURE__*/React.createElement("input", {
         value: newFieldName,
         onChange: e => setNewFieldName(e.target.value),
         onKeyDown: e => e.key === "Enter" && addField(),
         placeholder: "Neue Spalte…",
-        style: inp({ flex: 1, fontSize: "0.85rem", padding: "0.3rem 0.5rem" })
+        style: inp({ flex: 1, fontSize: "0.85rem", padding: "0.3rem 0.5rem", minWidth: 90 })
       }),
       /*#__PURE__*/React.createElement("button", {
         onClick: addField,
         style: btn("linear-gradient(135deg,#a855f7,#6366f1)", { padding: "0.3rem 0.75rem" })
       }, "＋")
+    ),
+    /*#__PURE__*/React.createElement("label", {
+      style: { display: "flex", alignItems: "center", gap: "0.5rem", marginTop: "0.6rem", fontSize: "0.8rem", cursor: "pointer", color: "rgba(255,255,255,0.8)" }
+    },
+      /*#__PURE__*/React.createElement("input", {
+        type: "checkbox",
+        checked: editKeyCount === 2,
+        onChange: toggleEditKeyCount,
+        style: { cursor: "pointer" }
+      }),
+      "Mit 2 Dropdown-Spalten (1. + 2. Spalte je eigene Werteliste, beide geschützt)"
     )
   ), /*#__PURE__*/React.createElement("div", {
     style: {
@@ -1180,7 +1387,7 @@ function App({
       onChange: e => setNewKeyCount(e.target.checked ? 2 : 1),
       style: { cursor: "pointer" }
     }),
-    "Mit Unterkategorien (erste Spalten: 'Kat' + 'Bezeichnung', beide gesch\xFCtzt)"
+    "Mit 2 Dropdown-Spalten (erste Spalten: 'Kat' + 'Bezeichnung', je eigene Werteliste, beide gesch\xFCtzt)"
   ), /*#__PURE__*/React.createElement("div", {
     style: {
       display: "flex",
@@ -1320,55 +1527,21 @@ function App({
       color: "rgba(255,255,255,0.45)",
       marginLeft: "0.25rem"
     }
-  }, visible.length, " / ", rows.length)),
+  }, visible.length, " / ", rows.length), selected.size > 0 && /*#__PURE__*/React.createElement("button", {
+    onClick: delSelectedRows,
+    style: btn("rgba(239,68,68,0.25)", { fontSize: "0.8rem", padding: "0.35rem 0.7rem" })
+  }, "🗑 ", selected.size, " ausgew\xE4hlte l\xF6schen")),
   cat.key_count === 2 && React.createElement("div", {
-    style: { display: "flex", alignItems: "center", gap: "0.6rem", flexWrap: "wrap", background: "rgba(0,0,0,0.25)", borderRadius: "8px", padding: "0.4rem 0.75rem", marginBottom: "0.5rem" }
+    style: { marginBottom: "0.5rem" }
   },
-    (cat.subcats || []).length === 0
-      ? React.createElement("span", { style: { fontSize: "0.8rem", color: "rgba(255,255,255,0.4)" } }, "Noch keine Unterkategorien definiert")
-      : (cat.subcats || []).map(s => React.createElement("span", {
-          key: s.code,
-          style: { fontSize: "0.8rem", color: "rgba(255,255,255,0.75)" }
-        }, React.createElement("strong", { style: { color: "#a78bfa" } }, s.code), " ", s.desc)),
-    React.createElement("button", {
-      onClick: () => setSubcatMgr(m => !m),
-      style: { marginLeft: "auto", background: "transparent", border: "1px solid rgba(255,255,255,0.2)", borderRadius: "6px", color: "rgba(255,255,255,0.6)", cursor: "pointer", fontSize: "0.75rem", padding: "0.2rem 0.5rem" }
-    }, subcatMgr ? "✕ Schlie\xDFen" : "⚙ Verwalten")
-  ),
-  cat.key_count === 2 && subcatMgr && React.createElement("div", {
-    style: { background: "rgba(0,0,0,0.35)", borderRadius: "10px", padding: "0.75rem", marginBottom: "0.75rem" }
-  },
-    (cat.subcats || []).map(s => React.createElement("div", {
-      key: s.code,
-      style: { display: "flex", alignItems: "center", gap: "0.5rem", marginBottom: "0.35rem" }
-    },
-      React.createElement("span", { style: { fontWeight: "700", fontSize: "0.9rem", minWidth: 28, color: "#a78bfa" } }, s.code),
-      React.createElement("span", { style: { flex: 1, fontSize: "0.85rem", color: "rgba(255,255,255,0.75)" } }, s.desc),
+    React.createElement("div", { style: { display: "flex", justifyContent: "flex-end", marginBottom: "0.3rem" } },
       React.createElement("button", {
-        onClick: () => deleteSubcat(s.code),
-        title: `"${s.code}" l\xF6schen`,
-        style: { background: "transparent", border: "none", color: "rgba(239,68,68,0.7)", cursor: "pointer", fontSize: "1rem", padding: "0.1rem 0.3rem" }
-      }, "✕")
-    )),
-    React.createElement("div", { style: { display: "flex", gap: "0.4rem", marginTop: "0.5rem", flexWrap: "wrap" } },
-      React.createElement("input", {
-        value: newSubCode,
-        onChange: e => setNewSubCode(e.target.value.slice(0, 2)),
-        placeholder: "Code",
-        maxLength: 2,
-        style: inp({ width: 56, textAlign: "center", fontWeight: "700", fontSize: "0.9rem" })
-      }),
-      React.createElement("input", {
-        value: newSubDesc,
-        onChange: e => setNewSubDesc(e.target.value.slice(0, 20)),
-        placeholder: "Beschreibung (max. 20 Zeichen)",
-        style: inp({ flex: 1 })
-      }),
-      React.createElement("button", {
-        onClick: addSubcat,
-        style: btn("linear-gradient(135deg,#a855f7,#6366f1)", { padding: "0.4rem 0.8rem" })
-      }, "＋ Hinzuf\xFCgen")
-    )
+        onClick: () => setSubcatMgr(m => !m),
+        style: { background: "transparent", border: "1px solid rgba(255,255,255,0.2)", borderRadius: "6px", color: "rgba(255,255,255,0.6)", cursor: "pointer", fontSize: "0.75rem", padding: "0.2rem 0.5rem" }
+      }, subcatMgr ? "✕ Schlie\xDFen" : "⚙ Dropdown-Werte verwalten")
+    ),
+    renderSubcatBlock(1),
+    renderSubcatBlock(2)
   ),
   /*#__PURE__*/React.createElement("div", {
     style: {
@@ -1386,7 +1559,15 @@ function App({
     style: {
       background: "rgba(0,0,0,0.45)"
     }
-  }, fields.map(f => /*#__PURE__*/React.createElement("th", {
+  }, /*#__PURE__*/React.createElement("th", {
+    style: { width: 28, textAlign: "center" }
+  }, /*#__PURE__*/React.createElement("input", {
+    type: "checkbox",
+    checked: visible.length > 0 && visible.every(r => selected.has(r.id)),
+    onChange: toggleSelectAll,
+    title: "Alle sichtbaren Zeilen ausw\xE4hlen",
+    style: { cursor: "pointer" }
+  })), fields.map(f => /*#__PURE__*/React.createElement("th", {
     key: f,
     onClick: () => handleSort(f),
     style: {
@@ -1416,19 +1597,26 @@ function App({
       background: idx % 2 === 0 ? "rgba(255,255,255,0.03)" : "rgba(255,255,255,0.065)",
       borderBottom: expandedImgs.has(item.id) ? "none" : "1px solid rgba(255,255,255,0.05)"
     }
-  }, fields.map((f, fIdx) => /*#__PURE__*/React.createElement("td", {
+  }, /*#__PURE__*/React.createElement("td", {
+    style: { padding: "0.2rem 0.25rem", textAlign: "center" }
+  }, /*#__PURE__*/React.createElement("input", {
+    type: "checkbox",
+    checked: selected.has(item.id),
+    onChange: () => toggleSelect(item.id),
+    style: { cursor: "pointer" }
+  })), fields.map((f, fIdx) => /*#__PURE__*/React.createElement("td", {
     key: f,
     style: {
       padding: "0.2rem 0.35rem"
     }
-  }, cat.key_count === 2 && fIdx === 0
+  }, cat.key_count === 2 && fIdx < 2
     ? React.createElement("select", {
         value: item[f] || "",
         onChange: e => { cellChange(item.id, f, e.target.value); saveCell(item.id, f, e.target.value); },
         style: { ...inp({ width: "100%", minWidth: 60 }), cursor: "pointer" }
       },
       React.createElement("option", { value: "" }, "—"),
-      (cat.subcats || []).map(s => React.createElement("option", { key: s.code, value: s.code }, s.code + " – " + s.desc))
+      ((fIdx === 0 ? cat.subcats : cat.subcats2) || []).map(s => React.createElement("option", { key: s.code, value: s.code }, s.code + " – " + s.desc))
     )
     : /*#__PURE__*/React.createElement("textarea", {
         value: item[f] || "",
@@ -1472,7 +1660,7 @@ function App({
       borderBottom: "1px solid rgba(255,255,255,0.05)"
     }
   }, /*#__PURE__*/React.createElement("td", {
-    colSpan: fields.length + 2,
+    colSpan: fields.length + 3,
     style: {
       padding: "0.6rem 0.8rem"
     }
@@ -1515,7 +1703,7 @@ function App({
       paddingBottom: "0.2rem"
     }
   }, "Klick auf Bild zum Vergr\xF6\xDFern")))))), visible.length === 0 && /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("td", {
-    colSpan: fields.length + 2,
+    colSpan: fields.length + 3,
     style: {
       padding: "2.5rem",
       textAlign: "center",
