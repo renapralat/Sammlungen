@@ -476,6 +476,7 @@ function App({
   const [newSubDesc, setNewSubDesc] = useState("");
   const [newSubCode2, setNewSubCode2] = useState("");
   const [newSubDesc2, setNewSubDesc2] = useState("");
+  const [selected, setSelected] = useState(new Set());
   const csvRef = useRef(null);
   const flash = (m, ms = 2200) => {
     setMsg(m);
@@ -485,6 +486,9 @@ function App({
   const cat = active ? cats[active] : null;
   const fields = cat ? cat.fields : [];
   const rows = active ? data[active] || [] : [];
+  useEffect(() => {
+    setSelected(new Set());
+  }, [active]);
 
   // ── Load ────────────────────────────────────────────────────────────────
   useEffect(() => {
@@ -716,6 +720,31 @@ function App({
       [active]: (prev[active] || []).filter(r => r.id !== id)
     }));
     await sb.from("items").delete().eq("id", id);
+  };
+  const toggleSelect = id => setSelected(prev => {
+    const next = new Set(prev);
+    if (next.has(id)) next.delete(id);else next.add(id);
+    return next;
+  });
+  const toggleSelectAll = () => setSelected(prev =>
+    visible.length > 0 && visible.every(r => prev.has(r.id))
+      ? new Set()
+      : new Set(visible.map(r => r.id))
+  );
+  const delSelectedRows = async () => {
+    const ids = [...selected];
+    if (!ids.length) return;
+    if (!window.confirm(`${ids.length} Eintr\xE4ge wirklich l\xF6schen?`)) return;
+    const rowsToDelete = (data[active] || []).filter(r => selected.has(r.id));
+    const imgPaths = rowsToDelete.flatMap(r => [r.__img1, r.__img2, r.__img3, r.__img4].filter(Boolean));
+    if (imgPaths.length) await sb.storage.from(BUCKET).remove(imgPaths);
+    setData(prev => ({
+      ...prev,
+      [active]: (prev[active] || []).filter(r => !selected.has(r.id))
+    }));
+    await sb.from("items").delete().in("id", ids);
+    setSelected(new Set());
+    flash(`✓ ${ids.length} Eintr\xE4ge gel\xF6scht`);
   };
   const copyRow = async id => {
     const row = (data[active] || []).find(r => r.id === id);
@@ -1498,7 +1527,10 @@ function App({
       color: "rgba(255,255,255,0.45)",
       marginLeft: "0.25rem"
     }
-  }, visible.length, " / ", rows.length)),
+  }, visible.length, " / ", rows.length), selected.size > 0 && /*#__PURE__*/React.createElement("button", {
+    onClick: delSelectedRows,
+    style: btn("rgba(239,68,68,0.25)", { fontSize: "0.8rem", padding: "0.35rem 0.7rem" })
+  }, "🗑 ", selected.size, " ausgew\xE4hlte l\xF6schen")),
   cat.key_count === 2 && React.createElement("div", {
     style: { marginBottom: "0.5rem" }
   },
@@ -1527,7 +1559,15 @@ function App({
     style: {
       background: "rgba(0,0,0,0.45)"
     }
-  }, fields.map(f => /*#__PURE__*/React.createElement("th", {
+  }, /*#__PURE__*/React.createElement("th", {
+    style: { width: 28, textAlign: "center" }
+  }, /*#__PURE__*/React.createElement("input", {
+    type: "checkbox",
+    checked: visible.length > 0 && visible.every(r => selected.has(r.id)),
+    onChange: toggleSelectAll,
+    title: "Alle sichtbaren Zeilen ausw\xE4hlen",
+    style: { cursor: "pointer" }
+  })), fields.map(f => /*#__PURE__*/React.createElement("th", {
     key: f,
     onClick: () => handleSort(f),
     style: {
@@ -1557,7 +1597,14 @@ function App({
       background: idx % 2 === 0 ? "rgba(255,255,255,0.03)" : "rgba(255,255,255,0.065)",
       borderBottom: expandedImgs.has(item.id) ? "none" : "1px solid rgba(255,255,255,0.05)"
     }
-  }, fields.map((f, fIdx) => /*#__PURE__*/React.createElement("td", {
+  }, /*#__PURE__*/React.createElement("td", {
+    style: { padding: "0.2rem 0.25rem", textAlign: "center" }
+  }, /*#__PURE__*/React.createElement("input", {
+    type: "checkbox",
+    checked: selected.has(item.id),
+    onChange: () => toggleSelect(item.id),
+    style: { cursor: "pointer" }
+  })), fields.map((f, fIdx) => /*#__PURE__*/React.createElement("td", {
     key: f,
     style: {
       padding: "0.2rem 0.35rem"
@@ -1613,7 +1660,7 @@ function App({
       borderBottom: "1px solid rgba(255,255,255,0.05)"
     }
   }, /*#__PURE__*/React.createElement("td", {
-    colSpan: fields.length + 2,
+    colSpan: fields.length + 3,
     style: {
       padding: "0.6rem 0.8rem"
     }
@@ -1656,7 +1703,7 @@ function App({
       paddingBottom: "0.2rem"
     }
   }, "Klick auf Bild zum Vergr\xF6\xDFern")))))), visible.length === 0 && /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("td", {
-    colSpan: fields.length + 2,
+    colSpan: fields.length + 3,
     style: {
       padding: "2.5rem",
       textAlign: "center",
