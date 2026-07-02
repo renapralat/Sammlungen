@@ -636,11 +636,20 @@ function App({
       }));
     }
     if (sortCol) {
+      // When sorting by the Hauptkategorie column, chain the Unterkategorie
+      // (and next field) in as tiebreakers so rows group by main category
+      // and stay ordered by subcategory within each group.
+      const chainCols = cat && cat.key_count === 2 && sortCol === fields[0]
+        ? [sortCol, fields[1], fields[2]].filter(Boolean)
+        : [sortCol];
       r = [...r].sort((a, b) => {
-        const av = String(a[sortCol] || "");
-        const bv = String(b[sortCol] || "");
-        const cmp = av.localeCompare(bv, "de", { numeric: true, sensitivity: "base" });
-        return sortDir === "asc" ? cmp : -cmp;
+        for (const col of chainCols) {
+          const av = String(a[col] || "");
+          const bv = String(b[col] || "");
+          const cmp = av.localeCompare(bv, "de", { numeric: true, sensitivity: "base" });
+          if (cmp !== 0) return sortDir === "asc" ? cmp : -cmp;
+        }
+        return 0;
       });
     }
     return r;
