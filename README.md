@@ -13,6 +13,8 @@ Persönliche Sammlungsverwaltung als Web-App auf GitHub Pages mit Supabase-Backe
 - **Einträge** als Tabelle erfassen, bearbeiten, löschen (mit Bestätigung), duplizieren (📋)
 - **Textfelder** als Textarea: kompakt in Ruhestellung, beim Klick auf vollen Inhalt aufgeklappt, manuell ziehbar
 - **Bilder** — bis zu 4 Fotos pro Eintrag hochladen (📷-Button), vergrößern per Klick, einzeln löschen
+- **ISBN-Abfrage** (📖, in Kategorien mit Feld „Titel“) — ISBN eintippen/diktieren oder Strichcode fotografieren; Daten von Open Library, ersatzweise Google Books; legt neuen Eintrag an (Titel, Autor/Verlag/ISBN in „Inhalt“)
+- **Claude-Werkstatt** (🪄) — Absprung zur Sammlungs-Werkstatt in Claude (KI-Rechtschreibung, Auswertung)
 - **Suche** mit Wortgrenzen-Logik: `Ei` = exakt · `Ei*` = beginnt mit · `*ei` = endet mit
 - **Spracheingabe** für die Suche (Deutsch, wo vom Browser unterstützt)
 - **Sortierung** jeder Spalte per Klick auf den Spaltenkopf
