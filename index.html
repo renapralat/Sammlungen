@@ -39,6 +39,8 @@ const {
 // ── Supabase ──────────────────────────────────────────────────────────────
 const sb = supabase.createClient("https://csyqtynnvoggydofgaua.supabase.co", "sb_publishable_2meBoS5JXmGgJt9MAKq02g_cOWhgSqf");
 const BUCKET = "sammlungen-images";
+const WERKSTATT = "https://claude.ai/artifact/Ut9bJYXLwmJwqzXo3qxcFg";
+const werkstattLink = name => WERKSTATT + (name ? "#s-" + Array.from(new TextEncoder().encode(name)).map(b => b.toString(16).padStart(2, "0")).join("") : "");
 
 // ── Voice Hook ────────────────────────────────────────────────────────────
 const useVoice = onResult => {
@@ -1169,13 +1171,18 @@ function App({
       WebkitTextFillColor: "transparent",
       backgroundClip: "text"
     }
-  }, "📚 Sammlungen"), /*#__PURE__*/React.createElement("button", {
+  }, "📚 Sammlungen"), /*#__PURE__*/React.createElement("div", { style: { display: "flex", gap: "0.4rem", flexWrap: "wrap", justifyContent: "flex-end" } }, /*#__PURE__*/React.createElement("a", {
+    href: werkstattLink(""),
+    target: "_blank",
+    rel: "noopener",
+    style: { ...btn("linear-gradient(135deg,#e0b25a,#b8862e)", { fontSize: "0.75rem", padding: "0.3rem 0.6rem" }), textDecoration: "none", color: "#1a1406" }
+  }, "\uD83E\uDE84 Claude"), /*#__PURE__*/React.createElement("button", {
     onClick: () => sb.auth.signOut(),
     style: btn("rgba(239,68,68,0.2)", {
       fontSize: "0.75rem",
       padding: "0.3rem 0.6rem"
     })
-  }, "⎋ Logout")), /*#__PURE__*/React.createElement("p", {
+  }, "⎋ Logout"))), /*#__PURE__*/React.createElement("p", {
     style: {
       fontSize: "0.75rem",
       color: "rgba(255,255,255,0.4)",
@@ -1485,7 +1492,12 @@ function App({
       gap: "0.4rem",
       flexWrap: "wrap"
     }
-  }, /*#__PURE__*/React.createElement("button", {
+  }, /*#__PURE__*/React.createElement("a", {
+    href: werkstattLink(cat.name),
+    target: "_blank",
+    rel: "noopener",
+    style: { ...btn("linear-gradient(135deg,#e0b25a,#b8862e)"), textDecoration: "none", color: "#1a1406" }
+  }, "\uD83E\uDE84 Claude-Werkstatt"), /*#__PURE__*/React.createElement("button", {
     onClick: () => printCollection(cat, fields, rows, getImgUrl),
     style: btn("linear-gradient(135deg,#f59e0b,#d97706)")
   }, "🖨 Drucken"), /*#__PURE__*/React.createElement("button", {
